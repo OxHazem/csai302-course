@@ -5,5 +5,10 @@ RETURNS integer
 LANGUAGE SQL
 STABLE
 AS $$
-    SELECT 0;
+    SELECT COALESCE(SUM(c.credits), 0)
+    FROM practice01.enrollments e
+    JOIN practice01.courses c ON e.course_id = c.id
+    WHERE e.student_id = p_student_id AND e.status != 'withdrawn';
 $$;
+
+
