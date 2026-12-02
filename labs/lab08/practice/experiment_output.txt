@@ -1,0 +1,9 @@
+Workload: 128 transactions + 1 long-running batch job, seed 302, one page write every 3 transactions
+
+| Policy | Checkpoints | Log records written | Present before truncate | First LSN kept | Kept after truncate | Analysis start | Analysis scanned | Redo start | Redo examined | Redone | CLRs | Losers | State matches oracle |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| none | 0 | 780 | 780 | 1 | 780 | 1 | 777 | 2 | 396 | 57 | 8 | [10] | yes |
+| every 50 | 2 | 784 | 784 | 56 | 729 | 622 | 160 | 473 | 153 | 57 | 8 | [10] | yes |
+| every 20 | 6 | 792 | 792 | 56 | 737 | 749 | 41 | 534 | 125 | 57 | 8 | [10] | yes |
+| every 5 | 25 | 830 | 830 | 58 | 773 | 815 | 13 | 558 | 125 | 57 | 8 | [10] | yes |
+| every 5, no long tx | 25 | 821 | 821 | 552 | 270 | 806 | 13 | 552 | 122 | 56 | 0 | [] | yes |

@@ -21,8 +21,16 @@ def redo_decision(record, dpt, disk_page_lsn):
         "apply"           otherwise
     Any record that is not an UPDATE or a CLR raises ValueError.
     """
-    # TODO
-    raise NotImplementedError
+    if record.kind not in (UPDATE, CLR):
+        raise ValueError(f"redo only looks at UPDATE and CLR records, not {record.kind}")
+    page = record.page_id
+    if page not in dpt:
+        return "not in DPT"          # the page was clean at the crash: change is on disk
+    if record.lsn < dpt[page]:
+        return "LSN < recLSN"        # the page was flushed after this change
+    if disk_page_lsn >= record.lsn:
+        return "pageLSN >= LSN"      # the disk page already contains this change
+    return "apply"
 
 
 def undo_chain(records, tx_id):
@@ -37,8 +45,26 @@ def undo_chain(records, tx_id):
     (committed work is never undone). `records` may be any slice of the log, so look
     records up by their .lsn, not by their position in the list.
     """
-    # TODO
-    raise NotImplementedError
+    by_lsn = {r.lsn: r for r in records}
+    mine = [r for r in records if r.tx_id == tx_id]
+    if not mine:
+        raise ValueError(f"no log records for transaction {tx_id}")
+    if any(r.kind == COMMIT for r in mine):
+        raise ValueError(f"transaction {tx_id} committed; committed work is never undone")
+    chain = []
+    lsn = max(r.lsn for r in mine)           # the transaction's last record
+    while lsn is not None and lsn in by_lsn:
+        record = by_lsn[lsn]
+        if record.kind == UPDATE:
+            chain.append(lsn)                # still in effect: undo must compensate it
+            lsn = record.prev_lsn
+        elif record.kind == CLR:
+            lsn = record.undo_next_lsn       # jump over everything this CLR already undid
+        elif record.kind == BEGIN:
+            lsn = None
+        else:                                # ABORT or END
+            lsn = record.prev_lsn
+    return chain
 
 
 def failover_loss(commits, standby_lsn):
@@ -53,5 +79,14 @@ def failover_loss(commits, standby_lsn):
                  the last surviving commit (or minus the first lost commit, if none survives)
     Raise ValueError if standby_lsn is negative or the commit LSNs do not strictly increase.
     """
-    # TODO
-    raise NotImplementedError
+    if standby_lsn < 0:
+        raise ValueError("standby_lsn cannot be negative")
+    lsns = [lsn for _, lsn, _ in commits]
+    if any(a >= b for a, b in zip(lsns, lsns[1:])):
+        raise ValueError("commit LSNs must strictly increase")
+    survived = [c for c in commits if c[1] <= standby_lsn]
+    lost = [c for c in commits if c[1] > standby_lsn]
+    if not lost:
+        return [], 0.0
+    start = survived[-1][2] if survived else lost[0][2]
+    return [tx for tx, _, _ in lost], float(lost[-1][2] - start)
