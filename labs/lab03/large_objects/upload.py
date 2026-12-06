@@ -10,7 +10,7 @@ from pathlib import Path
 
 from common import BUCKET, connect_db, s3_client
 
-
+# it conncets to the encrypted sha256 key and put the object inside the bucket and inserts the data insidethe created bucket 
 def upload(student_id, file_path):
     path = Path(file_path)
     data = path.read_bytes()

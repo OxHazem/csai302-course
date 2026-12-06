@@ -12,7 +12,7 @@ load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 BUCKET = "lab03"
 CA_CERT = Path(__file__).resolve().parents[1] / "tls" / "certs" / "ca.crt"
 
-
+# this function connects us to the postgres DB  and  gets its calssified variables form the  .env file using the load_dotenv function 
 def connect_db():
     return psycopg.connect(
         host="localhost",
@@ -24,7 +24,7 @@ def connect_db():
         sslrootcert=str(CA_CERT),
     )
 
-
+# this fucntion creates the s3 bucket and loades the classifes vvariables through the load.dotenv library
 def s3_client():
     return boto3.client(
         "s3",

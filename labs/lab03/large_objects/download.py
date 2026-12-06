@@ -12,7 +12,7 @@ from common import connect_db, s3_client
 
 OUT_DIR = Path(__file__).parent / "downloads"
 
-
+# this function prints all of the rows and from the connected DB 
 def list_documents():
     with connect_db() as conn:
         rows = conn.execute(
@@ -24,7 +24,7 @@ def list_documents():
     for doc_id, student, name, size, key in rows:
         print(f"{doc_id:>3}  {student:<8} {name:<24} {size:>10,}  {key}")
 
-
+# this is function download the selected docid from the bucket 
 def download(doc_id):
     with connect_db() as conn:  # 1. ask PostgreSQL where the file is
         row = conn.execute(
