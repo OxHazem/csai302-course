@@ -32,7 +32,9 @@ class Enrollment(Base):
     course has at most 20 characters, grade is an integer."""
     __tablename__ = "practice05_enrollments"
     id: Mapped[int] = mapped_column(primary_key=True)
-    # TODO: student_id, course and grade, like Order in orm_demo.py.
+    student_id: Mapped[int] = mapped_column(ForeignKey("practice05_students.id"))
+    course: Mapped[str] = mapped_column(String(20))
+    grade: Mapped[int]
 
 
 PERMISSIONS = {"student": {"read"}, "teacher": {"read", "report"},
@@ -51,31 +53,48 @@ class SchoolService:
 
     def authorize(self, action):
         """Raise PermissionError unless this role may perform the action."""
-        # TODO: look the role up in PERMISSIONS; an unknown role may do nothing.
-        raise NotImplementedError
+        # An unknown role gets the empty set, so it may do nothing (deny by default).
+        if action not in PERMISSIONS.get(self.role, set()):
+            raise PermissionError(f"{self.role!r} cannot perform {action!r}")
 
     def find_student(self, name):
         """'read': return the Student objects with exactly this name, using an ORM select."""
-        # TODO: authorize first, then select(Student).where(...).
-        raise NotImplementedError
+        self.authorize("read")
+        # The ORM sends `name` as a bound parameter, never as part of the SQL text.
+        return self.session.scalars(select(Student).where(Student.name == name)).all()
 
     def top_grades(self, minimum):
         """'report': return [(name, course, grade), ...] with grade >= minimum, ordered by
         enrollment id. Use text() with a bound :minimum parameter."""
-        # TODO: JOIN the two tables; never put minimum inside the SQL string.
-        raise NotImplementedError
+        self.authorize("report")
+        # :minimum is a placeholder; its value travels separately from the SQL text.
+        return self.session.execute(text(
+            "SELECT s.name, e.course, e.grade FROM practice05_students s "
+            "JOIN practice05_enrollments e ON s.id = e.student_id "
+            "WHERE e.grade >= :minimum ORDER BY e.id"
+        ), {"minimum": minimum}).all()
 
     def add_enrollment(self, student_id, course, grade):
         """'write': add one enrollment, flush (do not commit) and return its new id.
         Raise ValueError if the grade is not between 0 and 100."""
-        # TODO: authorize, check the grade, session.add, session.flush, return the id.
-        raise NotImplementedError
+        self.authorize("write")
+        if not 0 <= grade <= 100:
+            raise ValueError("grade must be between 0 and 100")
+        enrollment = Enrollment(student_id=student_id, course=course, grade=grade)
+        self.session.add(enrollment)
+        self.session.flush()  # sends the INSERT, so the database assigns the id; no commit
+        return enrollment.id
 
 
 def seed(engine):
     """Create both tables, then insert STUDENTS and ENROLLMENTS only if no student exists yet."""
-    # TODO: like seed() in orm_demo.py; let the database choose the enrollment ids.
-    raise NotImplementedError
+    Base.metadata.create_all(engine)  # CREATE TABLE only for tables that do not exist
+    with Session(engine) as session, session.begin():  # one transaction, committed at the end
+        if session.scalar(select(Student.id).limit(1)) is None:
+            session.add_all([Student(id=i, name=name) for i, name in STUDENTS])
+            session.flush()  # students first, so the foreign keys below have a target
+            session.add_all([Enrollment(student_id=sid, course=course, grade=grade)
+                             for sid, course, grade in ENROLLMENTS])
 
 
 if __name__ == "__main__":

@@ -32,8 +32,11 @@ class Filter:
 
     def next(self):
         """Return the next child row for which predicate(row) is true, or None at the end."""
-        # TODO: keep asking self.child.next() until a row matches or None comes back.
-        raise NotImplementedError
+        # One call may pull many child rows: it skips every row that does not match.
+        while (row := self.child.next()) is not None:
+            if self.predicate(row):
+                return row
+        return None
 
     def close(self):
         self.child.close()
@@ -48,8 +51,8 @@ class Project:
 
     def next(self):
         """Return the next child row keeping only self.columns, or None at the end."""
-        # TODO: one child row in, one smaller dict out.
-        raise NotImplementedError
+        row = self.child.next()
+        return None if row is None else {c: row[c] for c in self.columns}
 
     def close(self):
         self.child.close()
@@ -64,13 +67,17 @@ class Limit:
 
     def open(self):
         """Open the child and reset the number of rows returned so far."""
-        # TODO
-        raise NotImplementedError
+        self.child.open()
+        self.returned = 0
 
     def next(self):
         """Return None once n rows were returned, without calling the child again."""
-        # TODO
-        raise NotImplementedError
+        if self.returned >= self.n:
+            return None  # check BEFORE asking the child, so it reads exactly n rows
+        row = self.child.next()
+        if row is not None:
+            self.returned += 1
+        return row
 
     def close(self):
         self.child.close()
@@ -126,9 +133,14 @@ class VectorFilter:
         """Return the next non-empty filtered batch, or None at the end.
         predicate(batch) must give one Boolean per row, otherwise raise ValueError.
         """
-        # TODO: compute one mask per batch, check it, skip batches with no match,
-        # and apply the same mask to every column.
-        raise NotImplementedError
+        while (batch := self.child.next_batch()) is not None:
+            mask = np.asarray(self.predicate(batch))
+            length = len(next(iter(batch.values())))
+            if mask.dtype != np.bool_ or mask.shape != (length,):
+                raise ValueError("predicate must return one Boolean per row")
+            if mask.any():  # skip a batch with no match: never return an empty batch
+                return {k: v[mask] for k, v in batch.items()}
+        return None
 
     def close(self):
         self.child.close()
@@ -143,8 +155,8 @@ class VectorProject:
 
     def next_batch(self):
         """Return the next child batch keeping only self.columns, or None at the end."""
-        # TODO
-        raise NotImplementedError
+        batch = self.child.next_batch()
+        return None if batch is None else {k: batch[k] for k in self.columns}
 
     def close(self):
         self.child.close()
@@ -173,6 +185,26 @@ def hash_join(left, right, bucket_count=16):
     if bucket_count <= 0:
         raise ValueError("bucket_count must be positive")
     left, right = np.asarray(left, dtype=np.int64), np.asarray(right, dtype=np.int64)
-    # TODO: build the buckets from left (see simd_hash_join in executors.py).
-    # TODO: probe with each right key; return Python ints, not NumPy integers.
-    raise NotImplementedError
+    if left.ndim != 1 or right.ndim != 1:
+        raise ValueError("keys must be one-dimensional integer arrays")
+
+    # Build: group the left positions by bucket, then store each bucket as two arrays,
+    # the keys (contiguous, for a fast vector compare) and their original positions.
+    table = defaultdict(list)
+    for i, key in enumerate(left):
+        table[int(key) % bucket_count].append(i)  # Python % is never negative: -1 % 16 == 15
+    buckets = {}
+    for bucket, positions in table.items():
+        indices = np.asarray(positions, dtype=np.int64)
+        buckets[bucket] = (np.ascontiguousarray(left[indices]), indices)
+
+    # Probe: one vector comparison per right key against its whole bucket. Different keys
+    # can share a bucket, so `keys == key` keeps only the real matches; duplicates in the
+    # bucket give one pair each.
+    result = []
+    for j, key in enumerate(right):
+        bucket = buckets.get(int(key) % bucket_count)
+        if bucket is not None:
+            keys, indices = bucket
+            result.extend((int(i), j) for i in indices[keys == key])
+    return result
