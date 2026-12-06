@@ -1,0 +1,45 @@
+PART A  2000 docs, dim 32, N=3, 5 nodes + add n6; 6000 copies in total
+ideal copies written by add_node = N_docs * R / 6 = 1000 (fraction 0.167)
+
+A1. Copies moved by add_node (trial 0 and mean over 5 clusters)
+vnodes  moved t0  frac t0  mean frac  min..max frac  /ideal  docs changed t0
+     1      1538    0.256      0.129  0.065..0.256     0.77             1538
+    16      1146    0.191      0.174  0.132..0.205     1.04             1146
+   128       936    0.156      0.167  0.156..0.180     1.00              936
+
+A2. Per-node copy counts, trial 0 (ideal 1200 before, 1000 after)
+  vnodes=1    before [  485  1550  1753  1561   651]  max/mean 1.46
+              after  [  485   439  1515  1561   462  1538]  max/mean 1.56
+  vnodes=16   before [  844  1416  1273  1282  1185]  max/mean 1.18
+              after  [  654  1046  1102  1062   990  1146]  max/mean 1.15
+  vnodes=128  before [ 1148  1308  1194  1139  1211]  max/mean 1.09
+              after  [  985  1104  1006   993   976   936]  max/mean 1.10
+
+A3. Balance over 5 clusters (5 nodes, before add): mean and worst max/mean, mean stdev of counts
+vnodes  mean max/mean  worst max/mean  mean stdev
+     1           1.37            1.46       334.2
+    16           1.16            1.20       156.6
+   128           1.09            1.15        77.2
+
+PART B  per-node HNSW (ef_construction=80) in scatter-gather, vnodes=64, 100 queries, recall@10 vs the store's exact search
+
+node search                        recall@10  distances/query  vs exact
+exact (store.search)                   1.000             6000      1.00
+HNSW M=12 ef=10, all 3 copies          0.961              723      0.12
+HNSW M=12 ef=40, all 3 copies          0.999             1491      0.25
+                                   (built in 5.6s)
+HNSW M=12 ef=10, primary copy only     0.947              664      0.11
+HNSW M=12 ef=40, primary copy only     1.000             1348      0.22
+                                   (built in 1.5s)
+HNSW M=4 ef=10, all 3 copies           0.892              396      0.07
+HNSW M=4 ef=40, all 3 copies           0.983              805      0.13
+                                   (built in 4.9s)
+HNSW M=4 ef=10, primary copy only      0.736              363      0.06
+HNSW M=4 ef=40, primary copy only      0.980              774      0.13
+                                   (built in 1.3s)
+
+with n3 down (search complete=True, exact distances=4819):
+HNSW M=12 ef=10, all 3 copies          0.930              579
+HNSW M=12 ef=40, all 3 copies          0.999             1194
+HNSW M=4 ef=10, all 3 copies           0.814              317
+HNSW M=4 ef=40, all 3 copies           0.963              647

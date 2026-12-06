@@ -1,0 +1,81 @@
+
+==============================================================================
+1. Placement of five documents (N=3), then add_node('n6')
+==============================================================================
+  doc    before (primary first)   after                    change
+  doc1   ['n2', 'n3', 'n5']       ['n2', 'n3', 'n5']       -
+  doc2   ['n5', 'n1', 'n2']       ['n5', 'n1', 'n2']       -
+  doc3   ['n4', 'n2', 'n5']       ['n6', 'n4', 'n2']       +n6 -n5
+  doc4   ['n1', 'n5', 'n4']       ['n1', 'n5', 'n4']       -
+  doc5   ['n1', 'n4', 'n5']       ['n1', 'n6', 'n4']       +n6 -n5
+  add_node returned 2 copies written (all to n6)
+  copies(): {'n1': ['doc2', 'doc4', 'doc5'], 'n2': ['doc1', 'doc2', 'doc3'], 'n3': ['doc1'], 'n4': ['doc3', 'doc4', 'doc5'], 'n5': ['doc1', 'doc2', 'doc4'], 'n6': ['doc3', 'doc5']}
+
+==============================================================================
+2. Search with one node down, then with all replicas of doc0 down
+==============================================================================
+  all up      : complete=True asked=5 distances=90 results=[('doc0', 1.0), ('doc26', 0.63), ('doc5', 0.625)]
+  n3 down     : complete=True asked=4 distances=78 results=[('doc0', 1.0), ('doc26', 0.63), ('doc5', 0.625)]
+  same answer as all-up: True
+  ['n1', 'n5', 'n4'] down: complete=False asked=2 results=[('doc26', 0.63), ('doc10', 0.606), ('doc12', 0.579)]
+  doc0 in results: False
+  get('doc0') -> Unavailable: no live node holds 'doc0'
+
+==============================================================================
+3. Write while one replica is down, then recover
+==============================================================================
+  placement ['n1', 'n4', 'n5']; n1 fails
+  upsert v2 wrote to ['n4', 'n5']
+  copies of doc: n1:v1='v1'(down), n4:v2='v2', n5:v2='v2'
+  get before recover -> 'v2' (served by n4/n5)
+  if only n1 were up -> 'v1'  (stale copy, see case 6)
+  copies of doc: n1:v2='v2', n4:v2='v2', n5:v2='v2'
+  -> recovering b and c repaired a: anti-entropy copies the newest live version
+  (clean run) recover(n1) returned 1
+  copies of doc: n1:v2='v2', n4:v2='v2', n5:v2='v2'
+  with only n1 up after repair -> 'v2'
+
+==============================================================================
+4. A write that fails with Unavailable (N=3, W=2)
+==============================================================================
+  placement ['n1', 'n4', 'n5']; n1 and n4 are down, only n5 is live
+  upsert -> Unavailable: 'doc': 1 live replicas < write quorum 2
+  copies on n5: []; get -> None
+
+==============================================================================
+5. A batch that aborts because one node is full (capacity=3, N=2, W=1)
+==============================================================================
+  before: {'n1': [], 'n2': ['old1'], 'n3': ['old1', 'old2'], 'n4': ['old2'], 'n5': []}
+  upsert_many(6 docs) -> TransactionAborted: transaction 2 aborted: n2, n3 voted NO
+    n2: holds 1, share ['b0', 'b1', 'b3', 'b5'] -> 1+4 NO
+    n3: holds 2, share ['b1', 'b2', 'b4'] -> 2+3 NO
+    n4: holds 1, share ['b0', 'b2'] -> 1+2 YES
+    n5: holds 0, share ['b3', 'b4', 'b5'] -> 0+3 YES
+  decision ABORT; after: {'n1': [], 'n2': ['old1'], 'n3': ['old1', 'old2'], 'n4': ['old2'], 'n5': []}
+  unchanged: True; staged leftovers: 0
+
+==============================================================================
+6. CAP: a complete search that returns an old version (N=3, W=1)
+==============================================================================
+  upsert old -> wrote ['n1', 'n4', 'n5']
+  copies of doc: n1:v1='old', n4:v1='old', n5:v1='old'
+  fail n1, n4
+  copies of doc: n1:v1='old'(down), n4:v1='old'(down), n5:v1='old'
+  upsert new -> wrote ['n5']
+  copies of doc: n1:v1='old'(down), n4:v1='old'(down), n5:v2='new'
+  fail n5
+  copies of doc: n1:v1='old'(down), n4:v1='old'(down), n5:v2='new'(down)
+  recover n1, n4
+  copies of doc: n1:v1='old', n4:v1='old', n5:v2='new'(down)
+  search(old vector, 1): complete=True results=[('doc', 1.0)]
+  get('doc') -> 'old'   <- the acknowledged write 'new' is invisible
+  live replicas reached R=2, W=1, N=3: R+W=3 <= N, so no overlap is guaranteed
+
+  Same idea with W=2 (the store still reads from any single live copy, R=1):
+    fail n1; upsert new -> wrote ['n4', 'n5']
+    fail n4, n5; recover n1
+    search: complete=True get='old' (R=1: 1+2 = 3, not > 3)
+    a read quorum R = N-W+1 = 2 would refuse here: only 1 replica reachable -> Unavailable instead of stale
+
+  With W=1 the first sequence's write is accepted; with W=2 it is refused:
+    W=2, n1,n4 down: upsert -> Unavailable ('doc': 1 live replicas < write quorum 2)
